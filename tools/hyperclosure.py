@@ -27,6 +27,14 @@ Transfer rules (s <= S means "s is a sub-cluster of S"); soundness is proved in 
   not_always(S,P)  =>  not_always(s,p)  for S <= s, p <= P
   requires(w; c), x and c' exclusive, c <= c'   =>  blind(x, any)   (or blind(any, x) for a process cluster)
 
+Two extensions used from version 3.1 on (both are no-ops on the version 3.0 records):
+
+  * a positive record may leave the state slot open: fires_all(-, P) says that EVERY state fires w under
+    some arrangement inside P (a state-independent test); it gives fires_all(s, p) for every s and P <= p;
+  * witnesses may be ordered: w <= w' means "whenever w fires on an arrangement, w' fires on it".  Then
+    fires / fires_all move from w up to w', and blind / not_always move from w' down to w (a 'hidden'
+    verdict becomes 'blind' on the smaller witness, whose resource need not be present).
+
 Every record carries a scope: a set of tokens naming the standing hypotheses under which it holds
 (e.g. "odd-d", "cv", "nondeg-H").  A derivation is discarded when the union of the scopes it uses
 contains an incompatible pair; two opposite verdicts on one tuple are a *conflict* only when their
@@ -137,41 +145,53 @@ def _up(incl, x, X):
     return [] if X is None else leq(incl, X, x)
 
 
-def cell_derivations(s, p, w, records, incl_s, incl_p, scopes):
-    """All derivations of a verdict for the tuple (s, p; w)."""
+def cell_derivations(s, p, w, records, incl_s, incl_p, scopes, incl_w=None):
+    """All derivations of a verdict for the tuple (s, p; w).
+    incl_w: optional inclusion order on witnesses, in the format returned by inclusion_paths."""
     out = []
+    same = [((), frozenset())]
 
-    def add(mod, r, ds, dp):
+    def add(mod, r, ds, dp, dw):
         for via_s, sc_s in ds:
             for via_p, sc_p in dp:
-                sc = scopes.close(set(r.get("scope", ())) | sc_s | sc_p)
-                if not scopes.ok(sc):
-                    continue
-                via = list(via_s) + list(via_p)
-                out.append({
-                    "mod": mod,
-                    "by": list(r.get("by", [r["id"]])),
-                    "via": via,
-                    "scope": sorted(sc),
-                    "stored": (not via) and r.get("origin", "stored") == "stored",
-                })
+                for via_w, sc_w in dw:
+                    sc = scopes.close(set(r.get("scope", ())) | sc_s | sc_p | sc_w)
+                    if not scopes.ok(sc):
+                        continue
+                    via = list(via_s) + list(via_p) + list(via_w)
+                    out.append({
+                        "mod": mod,
+                        "by": list(r.get("by", [r["id"]])),
+                        "via": via,
+                        "scope": sorted(sc),
+                        "stored": (not via) and r.get("origin", "stored") == "stored",
+                    })
 
     for r in records:
-        if w not in r["heads"]:
-            continue
         S, P, mod = r.get("S"), r.get("P"), r["mod"]
-        if mod in NEG_ALL:
-            add(mod, r, _down(incl_s, s, S), _down(incl_p, p, P))
-        elif mod == "fires":
-            add("fires", r, _up(incl_s, s, S), _up(incl_p, p, P))
-        elif mod == "fires_all":
-            add("fires_all", r, _down(incl_s, s, S) if S is not None else [], _up(incl_p, p, P))
-            if s != S:
-                add("fires", r, _up(incl_s, s, S), _up(incl_p, p, P))
-        elif mod == "not_always":
-            add("not_always", r, _up(incl_s, s, S), _down(incl_p, p, P) if P is not None else [])
-        else:
+        if mod not in NEG_ALL and mod not in ("fires", "fires_all", "not_always"):
             raise ValueError("unknown modality " + mod)
+        for h in r["heads"]:
+            if incl_w is None:
+                if h != w:
+                    continue
+                dw = same
+            elif mod in POS:
+                dw = leq(incl_w, h, w)          # a positive verdict moves up to a larger witness
+            else:
+                dw = leq(incl_w, w, h)          # a negative verdict moves down to a smaller witness
+            if not dw:
+                continue
+            if mod in NEG_ALL:
+                add(mod if h == w else "blind", r, _down(incl_s, s, S), _down(incl_p, p, P), dw)
+            elif mod == "fires":
+                add("fires", r, _up(incl_s, s, S), _up(incl_p, p, P), dw)
+            elif mod == "fires_all":
+                add("fires_all", r, _down(incl_s, s, S), _up(incl_p, p, P), dw)   # S is None: every state
+                if S is not None and s != S:
+                    add("fires", r, _up(incl_s, s, S), _up(incl_p, p, P), dw)
+            else:
+                add("not_always", r, _up(incl_s, s, S), _down(incl_p, p, P) if P is not None else [], dw)
     # de-duplicate
     seen, uniq = set(), []
     for d in out:
@@ -206,14 +226,14 @@ def classify(derivs, scopes):
     return "not_always"
 
 
-def detection_table(states, procs, witnesses, records, incl_s, incl_p, scopes, stored_only=False):
+def detection_table(states, procs, witnesses, records, incl_s, incl_p, scopes, stored_only=False, incl_w=None):
     """{w: {(s, p): {"cls": class, "derivs": [...]}}} for every charted tuple."""
     table = {}
     for w in witnesses:
         row = {}
         for s in states:
             for p in procs:
-                ds = cell_derivations(s, p, w, records, incl_s, incl_p, scopes)
+                ds = cell_derivations(s, p, w, records, incl_s, incl_p, scopes, incl_w)
                 if stored_only:
                     ds = [d for d in ds if d["stored"]]
                 if ds:

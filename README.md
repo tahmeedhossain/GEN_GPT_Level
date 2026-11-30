@@ -10,13 +10,14 @@ quantum thermodynamics and resource theories — built so that missing knowledge
   forbids, exclusions (X holds iff Y fails), failed implications, hiding relations.
 - **No edge means *unsettled***, never "false" — so the open problems can be enumerated mechanically.
 
-Six interactive pages (open `index.html`, or the live Pages site). The current version is **v3.0** (2026-11-26), the
-hypergraph form of content version v2.6 (2026-11-01); earlier versions stay online unchanged, and `CHANGELOG.md` lists
-what changed in each.
+Seven interactive pages (open `index.html`, or the live Pages site). The current version is **v3.1** (2026-11-29):
+round 5, on probability structure, added to **v3.0** (2026-11-26), the hypergraph form of content version v2.6
+(2026-11-01). Earlier versions stay online unchanged, and `CHANGELOG.md` lists what changed in each.
 
 | Page | Contents |
 |---|---|
-| `v3.html` | **Current (v3.0, 2026-11-26), hypergraph form:** network v2.6 with hyperedges. A statement that needs several nodes at once is one edge joining all of them: state + process → witness (the former pathway rows), input state + process → output state, state + process → task, several axioms → model, witness → the clusters it requires. 156 binary edges unchanged; 101 hyperedge records, each with a plain reading, conditions, scope and the v2.6 records it comes from. A transfer calculus moves verdicts along recorded cluster inclusions (981 of 3,094 witness tuples charted, 632 by records alone), checks the records against each other (0 conflicts after 7 retyped records) and lists mixed and split tuples. Forward chaining over hyperedges gives pathways. Method and proofs: `catalog/hypergraph_v3_method.md`. |
+| `v31.html` | **Current (v3.1, 2026-11-29), round 5: probability structure.** Version 3.0 plus the three senses in which quantum statistics are called non-Bayesian: the law of total probability fails for sequences (`e-ltp`, `ax-sumrule`, witness `w-nsit`), compatible contexts have no joint distribution (`e-nojoint`, witness `w-marg`), and the update is not conditioning on one sample space (`ax-bayes`, `ax-mr`, process cluster `p-luders`); with them the Leggett–Garg effect and witness and Gleason's theorem. 11 nodes, 45 binary edges (PS1–PS45) and 19 hyperedge records added; nothing of v3.0 changed. Two extensions of the transfer calculus (state-independent records; an order on witnesses). 1,188 of 3,920 witness tuples charted, 0 conflicts. Each new record states how it was verified. Note with proofs: `catalog/round5_probability_structure.md`. |
+| `v3.html` | **v3.0 (2026-11-26), hypergraph form (the base of v3.1):** network v2.6 with hyperedges. A statement that needs several nodes at once is one edge joining all of them: state + process → witness (the former pathway rows), input state + process → output state, state + process → task, several axioms → model, witness → the clusters it requires. 156 binary edges unchanged; 101 hyperedge records, each with a plain reading, conditions, scope and the v2.6 records it comes from. A transfer calculus moves verdicts along recorded cluster inclusions (981 of 3,094 witness tuples charted, 632 by records alone), checks the records against each other (0 conflicts after 7 retyped records) and lists mixed and split tuples. Forward chaining over hyperedges gives pathways. Method and proofs: `catalog/hypergraph_v3_method.md`. |
 | `v26.html` | **v2.6 (2026-11-01), the binary layer of v3:** the v2.4 layered network plus round 4 — edges U1–U7 and U5b generated with the literature searched *before* each proof (156 edges); the kind of A5 corrected; scope notes on D2, R2, N1, GN5, R1, R6; SG1 closed, SG5 closed at the level of models, SG6–SG7 registered. Proofs: `catalog/network_catalog_v2.6_round4.md`. |
 | `v1.html` | Flat graph (2026-10-20): 5 node types, 84 edge records (10 of them registered open problems) with verbatim statements + references; backbone of the two classicality boundaries; gaps G1–G10; propositions P1–P4. |
 | `v1b.html` | **Page 1b (annotated):** identical network to v1 with a plain-language Reading + Conditions on every edge (panel and catalog); v1 unchanged. |
@@ -53,18 +54,24 @@ research agenda as a by-product.
 ```
 index.html            landing page + generated-theorem record (GitHub Pages ready)
 v1.html, v2.html      the network pages v1 and v2.4 (standalone, preserved)
-v3.html               the current page (v3.0): hypergraph form of v2.6
+v31.html              the current page (v3.1): v3.0 plus round 5 (probability structure)
+v3.html               the page v3.0: hypergraph form of v2.6
 v26.html              the network page v2.6 (binary edges)
 v1b.html, v2b.html    presentation variants of v1 and v2.4 (plain readings, pathways, round-3 toggle)
 data/network_v1.json  machine-readable v1 (nodes, edges, statements, references)
 data/network_v2.json  machine-readable v2.4 (+ witness records, combos, polarity metadata)
 data/network_v2.6.json machine-readable v2.6 (same schema; edges may carry an optional `condition`)
-data/hypergraph_v3.json   machine-readable v3: v2.6 nodes and edges, hyperedges, readings, transfer results
+data/hypergraph_v3.json   machine-readable v3.0: v2.6 nodes and edges, hyperedges, readings, transfer results
+data/hypergraph_v3.1.json machine-readable v3.1 (same schema; round-5 records carry `round` and `check`)
 data/plain_readings.json  plain-language Reading + Conditions for every edge id (used by v1b/v2b)
 catalog/              prose catalogs with full proofs (v1, v2 + Round 3, v2.6 Round 4 + scope corrections);
-                      hypergraph_v3_method.md (definitions, transfer rules, proofs), hyperedges_v3.md (generated list)
-tools/                build_v3.py (lift + outputs), hyperclosure.py (transfer engine), test_hyperclosure.py (checks),
-                      v3_template.html (page template)
+                      hypergraph_v3_method.md (definitions, transfer rules, proofs), hyperedges_v3.md (generated list);
+                      round5_probability_structure.md (round 5: nodes, edges, proofs, reference checks),
+                      hyperedges_v3.1.md (generated list)
+tools/                build_v3.py (lift + outputs; v3.0 by default), build_v31.py (the same with round 5),
+                      round5.py (the round-5 records), hyperclosure.py (transfer engine),
+                      test_hyperclosure.py (checks of the engine and of the built data),
+                      check_round5.py (numerical checks of the derived statements), v3_template.html (page template)
 CHANGELOG.md          versions and what changed
 paper/                LaTeX concept paper (main.tex, refs.bib)
 CITATION.cff          citation metadata (fill in author before release)
@@ -109,6 +116,10 @@ a kind, a status, and respect the polarity convention. Closing an uncharted matr
 
 ## Gap census
 
+**v3.1 (2026-11-29):** 1,188 / 3,920 state × process × witness tuples charted after transfer (686 by the records
+alone) · 2,732 uncharted · 0 conflicts · 6 mixed and 2 split tuples · 201 binary edges + 120 hyperedge records ·
+on the 3,094 tuples of v3.0 no verdict changed · new cards H3, H4, H5, SG10, SG11, SG12.
+
 **v3.0 (2026-11-26):** 981 / 3,094 state × process × witness tuples charted after transfer (632 by the records
 alone; 182 of them are the single statement that I3 = 0 in quantum theory) · 2,113 uncharted · 0 conflicts ·
 5 mixed and 2 split tuples · 156 binary edges + 101 hyperedge records · new cards H1, H2, SG8, SG9.
@@ -142,6 +153,14 @@ G1–G10, SG1–SG7 (SG1 closed by U1; SG5 closed at the level of models by U2).
   by the transfer calculus, five by reading their own notes (`catalog/hyperedges_v3.md`, Section 3). The
   definitions, rules and proofs of `catalog/hypergraph_v3_method.md` are AI-generated and not yet reviewed by
   the author. Six references added there were checked against Crossref on 2026-11-26.
+- v3.1 (2026-11-29): round 5 was produced by an AI assistant and is not yet reviewed by the author. Each of its 64
+  records states how it was verified. Of its 45 references, one was read for the statement used (Accardi and
+  Fedullo 1982), 23 were checked at the level of the abstract and 21 at the level of bibliographic data, with the
+  content used from memory; the list, and the statements that rest on memory, are in
+  `catalog/round5_probability_structure.md`, Sections 8 and 9. 32 records carry a proof with the record;
+  `python3 tools/check_round5.py` evaluates 29 of them numerically (35 checks), the other three being algebra or
+  compositions of recorded edges.
+  Rebuild: `python3 tools/build_v31.py`; `python3 tools/build_v3.py` still reproduces v3.0 byte for byte.
 - Corrections welcome as issues/PRs; releases record their gap census.
 
 ## Citation

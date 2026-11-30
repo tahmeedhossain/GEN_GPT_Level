@@ -109,6 +109,93 @@ def test_built_data():
     assert d["cells"]["w-ncineq"]["s-tts|p-cov"][0] == "split" and d["cells"]["w-bell"]["s-ent|p-incompset"][0] == "mixed"
     assert d["cells"]["w-entw"]["s-ent|p-locc"][0] == "fires_all" and d["cells"]["w-entw"]["s-zerodisc|p-unitary"][0] == "blind"
 
+def test_state_independent_record():
+    # fires_all with an empty state slot: every state fires, in the named process cluster and above it
+    R = [{"id": "U", "S": None, "P": "p", "heads": ["w"], "mod": "fires_all", "scope": []}]
+    assert all(cls(R, s_, "p") == "fires_all" and cls(R, s_, "q") == "fires_all" for s_ in ST)
+    assert cls(R, "a", "r") == "uncharted"
+    # together with a blind record on a smaller process cluster nothing clashes; on the same cluster it is a conflict
+    R2 = R + [{"id": "B", "S": "a", "P": "r", "heads": ["w"], "mod": "blind", "scope": []}]
+    assert cls(R2, "a", "r") == "blind" and cls(R2, "a", "p") == "fires_all"
+    R3 = R + [{"id": "B", "S": "a", "P": "q", "heads": ["w"], "mod": "blind", "scope": []}]
+    assert cls(R3, "a", "p") == "conflict"
+
+def test_witness_order():
+    # v <= w: w fires wherever v does
+    incl_w = hc.inclusion_paths(["v", "w", "u"], [{"id": "O1", "sub": "v", "sup": "w", "scope": []}], SC)
+    def c(records, s_, p_, wit):
+        return hc.classify(hc.cell_derivations(s_, p_, wit, records, incl_s, incl_p, SC, incl_w), SC)
+    F = [{"id": "F", "S": "b", "P": "p", "heads": ["v"], "mod": "fires", "scope": []}]
+    assert c(F, "b", "p", "v") == "fires" and c(F, "b", "p", "w") == "fires" and c(F, "c", "q", "w") == "fires"
+    assert c(F, "b", "p", "u") == "uncharted"
+    A = [{"id": "A", "S": "b", "P": "p", "heads": ["v"], "mod": "fires_all", "scope": []}]
+    assert c(A, "a", "q", "w") == "fires_all"
+    B = [{"id": "B", "S": "b", "P": "q", "heads": ["w"], "mod": "blind", "scope": []}]
+    assert c(B, "a", "p", "v") == "blind" and c(B, "a", "p", "w") == "blind" and c(B, "a", "p", "u") == "uncharted"
+    Hd = [{"id": "H", "S": "b", "P": "q", "heads": ["w"], "mod": "hidden", "scope": []}]
+    assert c(Hd, "b", "q", "w") == "hidden" and c(Hd, "b", "q", "v") == "blind"       # the resource of w need not be the resource of v
+    NA = [{"id": "N", "S": "b", "P": "q", "heads": ["w"], "mod": "not_always", "scope": []}]
+    assert c(NA, "c", "p", "v") == "not_always" and c(NA, "c", "p", "w") == "not_always"
+    # nothing moves against the order
+    assert c(B, "a", "p", "u") == "uncharted" and c([dict(F[0], heads=["w"])], "b", "p", "v") == "uncharted"
+    assert c([dict(B[0], heads=["v"])], "a", "p", "w") == "uncharted"
+    # the derivation names the arc of the order
+    d = hc.cell_derivations("b", "p", "w", F, incl_s, incl_p, SC, incl_w)[0]
+    assert d["via"] == ["O1"] and not d["stored"]
+    # without an order the engine behaves as in version 3.0
+    assert hc.cell_derivations("b", "p", "w", F, incl_s, incl_p, SC) == []
+
+def test_built_data_v31():
+    root = os.path.dirname(HERE)
+    path = os.path.join(root, "data", "hypergraph_v3.1.json")
+    if not os.path.exists(path):
+        return
+    d = json.load(open(path, encoding="utf-8"))
+    d0 = json.load(open(os.path.join(root, "data", "hypergraph_v3.json"), encoding="utf-8"))
+    # everything of version 3.0 is present and unchanged
+    assert d["nodes"][:len(d0["nodes"])] == d0["nodes"] and d["edges"][:len(d0["edges"])] == d0["edges"]
+    h0 = {h["id"]: h for h in d0["hyper"]}; h1 = {h["id"]: h for h in d["hyper"]}
+    assert all(h1[i] == h0[i] for i in h0)
+    new_nodes = d["nodes"][len(d0["nodes"]):]; new_edges = d["edges"][len(d0["edges"]):]
+    assert len(new_nodes) == 11 and len(new_edges) == 45 and len(h1) - len(h0) == 19
+    assert all(n.get("round") == 5 for n in new_nodes) and all(e.get("round") == 5 and e["id"].startswith("PS") and e["check"] for e in new_edges)
+    assert all(h1[i].get("round") == 5 and h1[i]["check"] for i in h1 if i not in h0)
+    ids = {n["id"] for n in d["nodes"]}; eids = {e["id"] for e in d["edges"]}
+    combos = {c["id"] for c in json.load(open(os.path.join(root, "data", "network_v2.6.json"), encoding="utf-8"))["combos"]}
+    assert all(e["source"] in ids and e["target"] in ids and e["id"] in d["plain"] and e["refs"] is not None for e in d["edges"])
+    for h in d["hyper"]:
+        assert set(h["tail"]) | set(h["head"]) <= ids and h["reading"] and set(h["scope"]) <= set(d["meta"]["hypergraph"]["scope_tokens"])
+        if h.get("round") == 5:                                                   # 'lifted from' names a binary edge, a hyperedge or a pathway row of v2.6
+            assert all((f in eids) or (f in h1) or f in combos for f in h["from"]), (h["id"], h["from"])
+    # every new node is connected
+    deg = {n["id"]: 0 for n in new_nodes}
+    for e in d["edges"]:
+        for x in (e["source"], e["target"]):
+            if x in deg: deg[x] += 1
+    assert min(deg.values()) >= 1, deg
+    # census: no conflict; no verdict of version 3.0 changes
+    c = d["closure"]
+    assert c["full"].get("conflict", 0) == 0 and c["stored"].get("conflict", 0) == 0 and c["v26_rule_settled"] == 469
+    assert c["tuples"] == 14 * 14 * 20 and c["v30_compare"]["changed"] == [] and c["v30_compare"]["tuples"] == 3094
+    for w, row in d0["cells"].items():
+        for k, v in row.items():
+            assert d["cells"][w][k][0] == v[0], (w, k)
+    cl = lambda w, s_, p_: d["cells"][w].get(s_ + "|" + p_, ["uncharted"])[0]
+    assert cl("w-lgi", "s-thermal", "p-luders") == "fires_all" and cl("w-lgi", "s-stab", "p-clifford") == "blind" and cl("w-lgi", "s-magic", "p-clifford") == "mixed"
+    assert cl("w-nsit", "s-stab", "p-clifford") == "fires" and cl("w-nsit", "s-tts", "p-projE") == "blind" and cl("w-nsit", "s-ent", "p-cov") == "blind"
+    assert cl("w-marg", "s-gauss", "p-gaussU") == "blind" and cl("w-marg", "s-ent", "p-incompset") == "fires" and cl("w-marg", "s-thermal", "p-pauli") == "fires_all"
+    assert cl("w-sic", "s-gauss", "p-gaussU") == "blind" and cl("w-lgi", "s-gauss", "p-gaussU") == "uncharted"
+    # every record that claims a numerical evaluation is named in the check script
+    src = open(os.path.join(HERE, "check_round5.py"), encoding="utf-8").read()
+    for x in new_edges + [h1[i] for i in h1 if i not in h0]:
+        if "evaluated numerically" in x["check"]:
+            assert any(x["id"] in line for line in src.splitlines() if "check(" in line), x["id"]
+    # every reference of round 5 has a recorded verification level
+    lv = d["meta"]["round5"]["reference_checks"]
+    assert all(v in ("text", "abstract", "bib") for v in lv.values()) and len(lv) == 45
+    cited = {r for x in new_edges + [h1[i] for i in h1 if i not in h0] for r in x["refs"]}
+    assert set(lv) <= cited, set(lv) - cited                                    # every listed reference is cited by a record of the round
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

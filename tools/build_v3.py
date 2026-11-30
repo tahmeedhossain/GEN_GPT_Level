@@ -5,6 +5,10 @@ Inputs : data/network_v2.6.json, data/plain_readings.json, tools/v3_template.htm
 Outputs: data/hypergraph_v3.json, catalog/hyperedges_v3.md, v3.html
 
 Run from the repository root:  python3 tools/build_v3.py
+
+Version 3.1 (round 5, tools/round5.py) is built by the same script with GEN_VARIANT=3.1, or by
+python3 tools/build_v31.py; it writes data/hypergraph_v3.1.json, catalog/hyperedges_v3.1.md, v31.html
+and leaves the version 3.0 files alone.  Without the variable this script reproduces version 3.0.
 """
 import json, os, sys, re
 from collections import defaultdict
@@ -16,6 +20,16 @@ import hyperclosure as hc
 
 net = json.load(open(os.path.join(ROOT, "data", "network_v2.6.json"), encoding="utf-8"))
 plain = json.load(open(os.path.join(ROOT, "data", "plain_readings.json"), encoding="utf-8"))
+VARIANT = os.environ.get("GEN_VARIANT", "3.0")
+assert VARIANT in ("3.0", "3.1"), VARIANT
+STATES0 = [n["id"] for n in net["nodes"] if n["type"] == "state"]        # the node sets of v2.6 / v3.0
+PROCS0 = [n["id"] for n in net["nodes"] if n["type"] == "process"]
+WITS0 = [n["id"] for n in net["nodes"] if n["type"] == "witness"]
+N_NODES0, N_EDGES0 = len(net["nodes"]), len(net["edges"])
+R5 = None
+if VARIANT == "3.1":
+    import round5 as R5
+    R5.extend_net(net, plain)
 NODE = {n["id"]: n for n in net["nodes"]}
 EDGE = {e["id"]: e for e in net["edges"]}
 short = lambda i: NODE[i].get("s") or {"m-quantum": "QT"}.get(i, NODE[i]["label"])
@@ -38,6 +52,8 @@ SCOPE_TOKENS = {
     "io": "general incoherent operations (IO)",
     "dio": "dephasing-covariant operations with incoherent readout",
 }
+if R5:
+    SCOPE_TOKENS.update(R5.SCOPE_TOKENS)
 IMPLIED = {"stab-eigenbasis": ["nondeg-H"]}
 INCOMPATIBLE = [("cv", "odd-d"), ("cv", "even-d"), ("odd-d", "even-d"), ("nondeg-H", "deg-H"), ("io", "dio")]
 SC = hc.Scopes(IMPLIED, INCOMPATIBLE)
@@ -308,6 +324,12 @@ hyper("L6", "logic", ["ax-purif", "ax-loctom"], ["m-quantum"], "jointly_generate
 hyper("L7", "logic", ["e-incomp", "m-quantum"], ["e-ctx"], "jointly_imply", "partial",
       "When all quantum states are available as preparations, an incompatible measurement set always gives a contextual scenario.", "All quantum states available (A11). Without that premise incompatibility does not imply contextuality (A10): the second tail node is what separates the two edges.", [], ["A11", "A10"], refs_of("A11"))
 
+N_HYPER0 = len(H)
+if R5:
+    for _id, _check in R5.add_hyper(hyper, refs_of, crefs).items():
+        _h = next(h for h in H if h["id"] == _id)
+        _h["check"], _h["round"] = _check, R5.ROUND
+
 # ----------------------------------------------------------------------------- records retyped with respect to v2.6 / v2b
 RETYPED = [
     {"record": "K16  (Entangled states x LOCC -> EW: hidden)", "found": "closure conflict",
@@ -358,11 +380,17 @@ INCL_P = [
     {"id": "P1", "sub": "p-thermalops", "sup": "p-cov", "scope": []},
     {"id": "P5", "sub": "p-clifford", "sup": "p-unitary", "scope": []},
 ]
-for a in INCL_S + INCL_P:
+INCL_P0 = list(INCL_P)
+INCL_W = []        # order of witnesses (version 3.1): w below w' when w' fires wherever w does
+if R5:
+    INCL_P = INCL_P + R5.INCL_P
+    INCL_W = list(R5.INCL_W)
+for a in INCL_S + INCL_P + INCL_W:
     e = EDGE[a["id"]]
     assert e["source"] == a["sub"] and e["target"] == a["sup"], a
 incl_s = hc.inclusion_paths(STATES, INCL_S, SC)
 incl_p = hc.inclusion_paths(PROCS, INCL_P, SC)
+incl_w = hc.inclusion_paths(WITS, INCL_W, SC) if INCL_W else None
 incl_t = {(t, t): [((), frozenset())] for t in [n["id"] for n in net["nodes"] if n["type"] == "task"]}
 
 EXCL = [{"id": h["id"], "a": h["tail"][0], "b": h["head"][0], "scope": h["scope"]} for h in H if h["sig"] == "order"]
@@ -390,13 +418,16 @@ def det_records(hs):
     return out
 DET = det_records(H)
 N_TUPLES = len(STATES) * len(PROCS) * len(WITS)
+N_TUPLES0 = len(STATES0) * len(PROCS0) * len(WITS0)
 
 # (a) the v2.6 rule on the v2.6 records - must reproduce the released census
 def v26_rule(data):
     known = 0
     for w, rec in data["witnesses"].items():
-        for s in STATES:
-            for p in PROCS:
+        if w not in WITS0:
+            continue
+        for s in STATES0:
+            for p in PROCS0:
                 c = next((c for c in data["combos"] if c["state"] == s and c["process"] == p), None)
                 if c and w in c["verdict"]:
                     known += 1
@@ -420,9 +451,9 @@ for w, rec in net["witnesses"].items():
         t = NODE[cid]["type"]
         raw.append({"id": "blind(%s|%s)" % (short(w), short(cid)), "S": cid if t == "state" else None, "P": cid if t == "process" else None,
                     "heads": [w], "mod": "blind", "scope": []})
-incl_s0 = hc.inclusion_paths(STATES, [dict(a, scope=[]) for a in INCL_S], hc.Scopes())
-incl_p0 = hc.inclusion_paths(PROCS, [dict(a, scope=[]) for a in INCL_P], hc.Scopes())
-raw_table = hc.detection_table(STATES, PROCS, WITS, raw, incl_s0, incl_p0, hc.Scopes())
+incl_s0 = hc.inclusion_paths(STATES0, [dict(a, scope=[]) for a in INCL_S], hc.Scopes())
+incl_p0 = hc.inclusion_paths(PROCS0, [dict(a, scope=[]) for a in INCL_P0], hc.Scopes())
+raw_table = hc.detection_table(STATES0, PROCS0, WITS0, raw, incl_s0, incl_p0, hc.Scopes())
 RAW_CONFLICTS = []
 for w, row in raw_table.items():
     for (s, p), cell in row.items():
@@ -432,8 +463,8 @@ for w, row in raw_table.items():
                                   "neg": sorted({(d["by"][0], tuple(d["via"])) for d in cell["derivs"] if d["mod"] in hc.NEG_ALL})})
 
 # (c) v3: stored records only, then with transfer and the requirement rule
-T_STORED = hc.detection_table(STATES, PROCS, WITS, DET, incl_s, incl_p, SC, stored_only=True)
-T_FULL = hc.detection_table(STATES, PROCS, WITS, DET + SYN, incl_s, incl_p, SC)
+T_STORED = hc.detection_table(STATES, PROCS, WITS, DET, incl_s, incl_p, SC, stored_only=True, incl_w=incl_w)
+T_FULL = hc.detection_table(STATES, PROCS, WITS, DET + SYN, incl_s, incl_p, SC, incl_w=incl_w)
 C_STORED = hc.census(T_STORED, N_TUPLES)
 C_FULL = hc.census(T_FULL, N_TUPLES)
 
@@ -475,7 +506,7 @@ for (a, b, c), ds in sorted(TCL.items()):
         if d["mod"] != "can_create":
             continue
         for h in H:
-            if h["sig"] != "unary" or NODE[h["tail"][0]]["type"] != "process":
+            if h["sig"] != "unary" or h["mod"] != "blind" or NODE[h["tail"][0]]["type"] != "process":
                 continue
             w = h["head"][0]
             if not any(r["witness"] == w and r["cluster"] == c for r in REQS):
@@ -491,7 +522,7 @@ if __name__ == "__main__":
     bysig = defaultdict(int)
     for h in H: bysig[h["sig"]] += 1
     print(" by signature:", dict(bysig))
-    print("v2.6 rule on v2.6 records: settled", V26_SETTLED, "of", N_TUPLES)
+    print("v2.6 rule on v2.6 records: settled", V26_SETTLED, "of", N_TUPLES0)
     print("raw-mode conflicts (v2.6 + v2b records read literally):", len(RAW_CONFLICTS))
     for c in RAW_CONFLICTS: print("   ", short(c["s"]), "x", short(c["p"]), "->", short(c["w"]), "| pos", c["pos"], "| neg", c["neg"])
     print("v3 stored only :", C_STORED)
@@ -519,6 +550,10 @@ if __name__ == "__main__":
 
 # ============================================================================= outputs
 VERSION = "3.0 (2026-11-26)"
+OUT = {"json": "hypergraph_v3.json", "md": "hyperedges_v3.md", "html": "v3.html", "art_dir": "_artifact", "art_html": "nonclassicality_hypergraph.html"}
+if R5:
+    VERSION = "3.1 (%s)" % R5.DATE
+    OUT = {"json": "hypergraph_v3.1.json", "md": "hyperedges_v3.1.md", "html": "v31.html", "art_dir": os.path.join("_artifact", "v31"), "art_html": "nonclassicality_hypergraph_v31.html"}
 MOD_WORD = {
     "fires": "fires (some state)", "fires_all": "fires on every state", "blind": "blind", "hidden": "hidden (resource present)",
     "not_always": "does not always fire", "can_create": "can create", "cannot_create": "cannot create",
@@ -570,6 +605,12 @@ def build_data():
     meta = dict(net["meta"])
     meta["title"] = "Nonclassicality Network III - hypergraph form"
     meta["version"] = VERSION + ": hypergraph form of v2.6 (2026-11-01) with the pathway rows K11 (extended) and K18 of page v2b. Previous: " + net["meta"]["version"]
+    if R5:
+        meta["title"] = "Nonclassicality Network III.1 - probability structure"
+        meta["version"] = (VERSION + ": round 5 - probability structure (law of total probability, joint distributions, Leggett-Garg, Lueders rule, Gleason): "
+                           "%d nodes, %d binary edges (PS1-PS%d) and %d hyperedge records added to v3.0; two extensions of the transfer calculus "
+                           "(state-independent records, order of witnesses). Previous: 3.0 (2026-11-26): hypergraph form of v2.6 (2026-11-01)" % (
+                               len(net["nodes"]) - N_NODES0, len(net["edges"]) - N_EDGES0, len(net["edges"]) - N_EDGES0, len(H) - N_HYPER0))
     meta["hypergraph"] = {
         "schema": "hyperedge = {id, sig, tail[], head[], mod, status, scope[], guard, reading, from[], refs[]}; a binary edge is the case |tail| = |head| = 1 and is kept in `edges` with its v2.6 record",
         "signatures": SIG_TITLE,
@@ -593,6 +634,16 @@ def build_data():
                   "follow_ids": ["B1", "B1b", "C10", "C14", "S1", "S2", "S5"],
                   "skip_ids": ["W1b", "P4"]},
     }
+    if R5:
+        meta["hypergraph"]["inclusions"] = INCL_S + INCL_P + INCL_W
+        meta["hypergraph"]["witness_order"] = INCL_W
+        meta["hypergraph"]["transfer_rules"]["fires_all with an empty state slot"] = "every state fires: holds for every state cluster, up in the process cluster"
+        meta["hypergraph"]["transfer_rules"]["order of witnesses"] = "w below w' (w' fires wherever w does): fires and fires_all move from w to w'; blind and not_always move from w' to w"
+        meta["hypergraph"]["chain"]["follow_ids"] = meta["hypergraph"]["chain"]["follow_ids"] + R5.CHAIN_FOLLOW_IDS
+        meta["hypergraph"]["chain"]["skip_ids"] = meta["hypergraph"]["chain"]["skip_ids"] + R5.CHAIN_SKIP_IDS
+        meta["round5"] = {"date": R5.DATE, "nodes": [n["id"] for n in R5.NODES], "edges": [e["id"] for e in R5.EDGES],
+                          "hyper": [h["id"] for h in H if h.get("round") == R5.ROUND],
+                          "reference_checks": {v[0]: v[1] for v in R5.REFS.values()}, "check_levels": R5.LEVEL_WORD}
     counts = defaultdict(int)
     for h in H: counts[h["sig"]] += 1
     closure = {
@@ -614,9 +665,25 @@ def build_data():
         ["SG8 · open (structure)", "Clusters to refine, read off the mixed and split tuples",
          "A mixed tuple fires for some states of a cluster and provably not for others; a split tuple has opposite verdicts under incompatible hypotheses. Each names a missing node: Entangled states -> Bell-nonlocal / Bell-local (K20, K11-not); Magic states -> Wigner-negative (present) / bound magic (K9-not, K10-not); Discordant states -> contextual / noncontextual remote preparation (K21, K23; this is SG6); Incoherent operations -> general / dephasing-covariant (HG2, HG2b). The split tuple TTS x Covariant -> NC-LP is resolved by a hypothesis, not a node: nondegenerate against degenerate H (K1, K25; SG1 closed by U1)."],
         ["SG9 · open (automation hook)", "Uncharted tuples after transfer",
-         "%d of %d state x process x witness tuples carry no verdict after transfer (v2.6 rule on v2.6 records: %d uncharted). The same census exists for the other signatures: state x process -> state has %d charted tuples of %d, state x process -> task %d of %d. Each uncharted tuple is a yes/no question in the sense of the method note; this supersedes the count in SG3." % (
-             C_FULL["uncharted"], N_TUPLES, N_TUPLES - V26_SETTLED, len(TCL), len(STATES) * len(PROCS) * len(STATES), len(QCL), len(STATES) * len(PROCS) * 10)],
+         "%d of %d state x process x witness tuples carry no verdict after transfer (v2.6 rule on v2.6 records: %d uncharted%s). The same census exists for the other signatures: state x process -> state has %d charted tuples of %d, state x process -> task %d of %d. Each uncharted tuple is a yes/no question in the sense of the method note; this supersedes the count in SG3." % (
+             C_FULL["uncharted"], N_TUPLES, N_TUPLES0 - V26_SETTLED, (" of %d" % N_TUPLES0) if R5 else "", len(TCL), len(STATES) * len(PROCS) * len(STATES), len(QCL), len(STATES) * len(PROCS) * 10)],
     ]
+    if R5:
+        closure["v26_tuples"] = N_TUPLES0
+        old = json.load(open(os.path.join(ROOT, "data", "hypergraph_v3.json"), encoding="utf-8"))["cells"]
+        changed, newly = [], 0
+        for w in WITS0:
+            for s_ in STATES0:
+                for p_ in PROCS0:
+                    k = s_ + "|" + p_
+                    a, b = old[w].get(k, ["uncharted"])[0], cells[w].get(k, ["uncharted"])[0]
+                    if a != b:
+                        if a == "uncharted": newly += 1
+                        else: changed.append((w, k, a, b))
+        closure["v30_compare"] = {"tuples": N_TUPLES0, "changed": changed, "newly_charted": newly}
+        gaps += R5.gaps({"nodes": len(net["nodes"]) - N_NODES0, "edges": len(net["edges"]) - N_EDGES0, "hyper": len(H) - N_HYPER0,
+                         "charted": C_FULL["charted"], "tuples": N_TUPLES, "stored": C_STORED["charted"],
+                         "v30_tuples": N_TUPLES0, "v30_newly_charted": newly})
     return {"meta": meta, "nodes": net["nodes"], "edges": net["edges"], "hyper": H, "witnesses": wit,
             "plain": plain, "retyped": RETYPED, "closure": closure, "cells": cells, "gaps": gaps}
 
@@ -640,12 +707,20 @@ def md_catalog(data):
     cs = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("|", "\\|")   # safe inside a markdown table cell
     L = []
     c = data["closure"]
-    L.append("# Nonclassicality Network III: hyperedge catalog (v3.0, 2026-11-26)\n")
-    L.append("Generated by `tools/build_v3.py` from `data/network_v2.6.json`; do not edit by hand. The definitions, the transfer rules and their proof are in `catalog/hypergraph_v3_method.md`.\n")
-    L.append("## 1. Counts\n")
-    L.append("- Nodes: %d (unchanged from v2.6). Binary edges: %d (unchanged). Hyperedge records beyond the binary edges: %d." % (len(net["nodes"]), len(net["edges"]), len(H)))
+    if R5:
+        L.append("# Nonclassicality Network III.1: hyperedge catalog (v3.1, %s)\n" % R5.DATE)
+        L.append("Generated by `tools/build_v3.py` with `GEN_VARIANT=3.1` from `data/network_v2.6.json` and `tools/round5.py`; do not edit by hand. Definitions, transfer rules and proofs: `catalog/hypergraph_v3_method.md`; round 5: `catalog/round5_probability_structure.md`.\n")
+        L.append("## 1. Counts\n")
+        L.append("- Nodes: %d (%d of v2.6, %d of round 5). Binary edges: %d (%d of v2.6, %d of round 5). Hyperedge records: %d (%d of v3.0, %d of round 5: %s)." % (
+            len(net["nodes"]), N_NODES0, len(net["nodes"]) - N_NODES0, len(net["edges"]), N_EDGES0, len(net["edges"]) - N_EDGES0, len(H), N_HYPER0, len(H) - N_HYPER0,
+            ", ".join(h["id"] for h in H if h.get("round"))))
+    else:
+        L.append("# Nonclassicality Network III: hyperedge catalog (v3.0, 2026-11-26)\n")
+        L.append("Generated by `tools/build_v3.py` from `data/network_v2.6.json`; do not edit by hand. The definitions, the transfer rules and their proof are in `catalog/hypergraph_v3_method.md`.\n")
+        L.append("## 1. Counts\n")
+        L.append("- Nodes: %d (unchanged from v2.6). Binary edges: %d (unchanged). Hyperedge records beyond the binary edges: %d." % (len(net["nodes"]), len(net["edges"]), len(H)))
     L.append("- By signature: " + "; ".join("%s %d" % (k, c["hyper_counts"].get(k, 0)) for k in SIG_ORDER) + ".")
-    L.append("- State x process x witness tuples: %d. Settled by the v2.6 rule on the v2.6 records: %d (reproduced)." % (c["tuples"], c["v26_rule_settled"]))
+    L.append("- State x process x witness tuples: %d. Settled by the v2.6 rule on the v2.6 records: %d%s (reproduced)." % (c["tuples"], c["v26_rule_settled"], (" of %d" % N_TUPLES0) if R5 else ""))
     L.append("- Settled by the v3 records alone: %d, of which %d are the single statement B.I3.QT (I3 = 0 in quantum theory)." % (c["stored"]["charted"], c["sorkin_cells"]))
     L.append("- Settled after transfer: %d (blind %d, hidden %d, fires on every state %d, fires %d, mixed %d, split %d, does not always fire %d); uncharted %d; conflicts %d." % (
         c["full"]["charted"], c["full"].get("blind", 0), c["full"].get("hidden", 0), c["full"].get("fires_all", 0), c["full"].get("fires", 0),
@@ -720,22 +795,27 @@ def emit():
     data = build_data()
     txt = dump_lines(data)
     json.loads(txt)
-    open(os.path.join(ROOT, "data", "hypergraph_v3.json"), "w", encoding="utf-8").write(txt)
-    open(os.path.join(ROOT, "catalog", "hyperedges_v3.md"), "w", encoding="utf-8").write(md_catalog(data))
-    print("wrote data/hypergraph_v3.json (%d bytes), catalog/hyperedges_v3.md" % len(txt.encode("utf-8")))
+    open(os.path.join(ROOT, "data", OUT["json"]), "w", encoding="utf-8").write(txt)
+    open(os.path.join(ROOT, "catalog", OUT["md"]), "w", encoding="utf-8").write(md_catalog(data))
+    print("wrote data/%s (%d bytes), catalog/%s" % (OUT["json"], len(txt.encode("utf-8")), OUT["md"]))
+    if R5:
+        open(os.path.join(ROOT, "catalog", "round5_probability_structure.md"), "w", encoding="utf-8").write(R5.md_note(data))
+        print("wrote catalog/round5_probability_structure.md")
     tpl_path = os.path.join(HERE, "v3_template.html")
     if os.path.exists(tpl_path):
         tpl = open(tpl_path, encoding="utf-8").read()
+        if R5:
+            tpl = R5.patch_template(tpl)
         assert tpl.count("<!--__DATA__-->") == 1 and tpl.count("<!--__HEAD__-->") == 1
         inline = '<script id="netdata" type="application/json">' + txt.replace("</", "<\\/") + "</script>"
         head = ('<!doctype html>\n<html lang="en">\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n'
                 '<style>body{margin:0}</style>\n<p style="font-family:ui-monospace,monospace;font-size:12px;margin:10px 16px"><a href="./" style="color:inherit">&#8592; network overview</a></p>\n')
-        open(os.path.join(ROOT, "v3.html"), "w", encoding="utf-8").write(tpl.replace("<!--__HEAD__-->", head).replace("<!--__DATA__-->", inline))
-        art = os.path.join(ROOT, "tools", "_artifact")
+        open(os.path.join(ROOT, OUT["html"]), "w", encoding="utf-8").write(tpl.replace("<!--__HEAD__-->", head).replace("<!--__DATA__-->", inline))
+        art = os.path.join(ROOT, "tools", OUT["art_dir"])
         os.makedirs(art, exist_ok=True)
-        open(os.path.join(art, "nonclassicality_hypergraph.html"), "w", encoding="utf-8").write(tpl.replace("<!--__HEAD__-->", "").replace("<!--__DATA__-->", ""))
-        open(os.path.join(art, "hypergraph_v3.json"), "w", encoding="utf-8").write(txt)
-        print("wrote v3.html and the artifact variant")
+        open(os.path.join(art, OUT["art_html"]), "w", encoding="utf-8").write(tpl.replace("<!--__HEAD__-->", "").replace("<!--__DATA__-->", ""))
+        open(os.path.join(art, OUT["json"]), "w", encoding="utf-8").write(txt)
+        print("wrote %s and the artifact variant" % OUT["html"])
 
 
 if __name__ == "__main__":

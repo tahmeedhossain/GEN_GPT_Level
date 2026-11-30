@@ -3,7 +3,45 @@
 Every released version stays online unchanged; a correction is a new version alongside. Content versions
 change the network; presentation variants change only how it is read.
 
-## v3.0 — 2026-11-26 (current; `v3.html`, `data/hypergraph_v3.json`)
+## v3.1 — 2026-11-29 (current; `v31.html`, `data/hypergraph_v3.1.json`)
+
+Round 5: probability structure. Everything of v3.0 is kept as it was (nodes, edges, hyperedges and every verdict;
+checked by `tools/test_hyperclosure.py`). Note with proofs, census and the check made on each reference:
+`catalog/round5_probability_structure.md`; generated list: `catalog/hyperedges_v3.1.md`; data: `tools/round5.py`.
+
+- **Why.** The network had no node for "non-Bayesian" (non-Kolmogorovian) statistics and none for the Leggett–Garg
+  inequalities. The expression has three inequivalent meanings; each is now represented: (I) the law of total
+  probability fails for sequences, (II) compatible contexts have no joint distribution, (III) the state update is not
+  conditioning on one sample space.
+- **Nodes (11).** Axioms: `ax-sumrule` (classical sum rule), `ax-bayes` (conditioning as rescaling on sub-events),
+  `ax-mr` (macrorealism), `ax-gleason` (noncontextual measure on projections). Process cluster: `p-luders` (sharp
+  measurements with Lüders update), containing `p-projE` and `p-pauli`. Witnesses: `w-nsit` (no-signalling in time),
+  `w-marg` (marginal-problem linear program), `w-lgi` (Leggett–Garg inequalities). Effects: `e-ltp`, `e-nojoint`, `e-lg`.
+- **Binary edges (45, PS1–PS45).** Sum rule and total probability (PS1–PS14), joint distributions (PS15–PS24),
+  Leggett–Garg and macrorealism (PS25–PS40), update rule and Gleason (PS41–PS45). Statuses: 22 theorem, 8 derived,
+  7 definition, 5 counterexample, 3 partial. Each edge records how it was verified (paper read, abstract read,
+  bibliographic data only, or proof with the record).
+- **Hyperedges (19).** Detection K30–K40 and K39-not; requirement arcs REQ.NSIT, REQ.LGI, REQ.Marg-LP; transformation
+  T8; logic L8 (Gleason measure + conditioning on sub-events → Lüders rule), L9 (Born rule + blocking by projection →
+  no third-order interference), L10 (conditioning + Boolean events → macrorealism).
+- **Engine.** Two extensions, both without effect on the v3.0 records: a positive record may leave the state slot
+  empty ("every state fires", K31), and witnesses may be ordered (PS22–PS25: CHSH, KCBS, state-independent KS sets
+  below the marginal-problem program; Leggett–Garg below no-signalling in time), with firing moving up the order and
+  blindness down. New scope tokens `meas-basis`, `sharp-luders`.
+- **Derived in this round** (proofs in the note; evaluated by `tools/check_round5.py`, 35 checks): the criterion of
+  Accardi and Fedullo (1982) for a Kolmogorov model of three transition probabilities is the set of three-time
+  Leggett–Garg inequalities of a qubit; with general sharp measurements every state violates a Leggett–Garg
+  inequality, whereas with Pauli observables qubit stabilizer states never do and some magic states do; signalling in
+  time occurs in every noncontextual fragment of the network; unavoidable violations of the law of total probability
+  exist exactly in non-classical theories (A1 with PS9).
+- **Census.** 103 nodes, 201 binary edges, 120 hyperedge records. 1,188 of 3,920 witness tuples charted (686 by the records
+  alone); 2,732 uncharted; classes: blind 1,051, hidden 7, fires on every state 59, fires 62, mixed 6, split 2, does not
+  always fire 1; conflicts 0. On the 3,094 tuples of v3.0 no verdict changed and 3 uncharted tuples became charted.
+- **Cards.** H3, H4, H5, SG10 (Leggett–Garg inequalities inside the noncontextual shell), SG11 (a faithful sequential
+  witness of magic), SG12 (relevant notions that are still not nodes).
+- **Not done.** `paper/` does not mention this round.
+
+## v3.0 — 2026-11-26 (`v3.html`, `data/hypergraph_v3.json`)
 
 Hypergraph form of v2.6. Nodes (92) and binary edges (156) are those of v2.6, unchanged. Method, rules and proofs:
 `catalog/hypergraph_v3_method.md`; generated list: `catalog/hyperedges_v3.md`; engine: `tools/`.
