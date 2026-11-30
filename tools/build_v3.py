@@ -9,6 +9,10 @@ Run from the repository root:  python3 tools/build_v3.py
 Version 3.1 (round 5, tools/round5.py) is built by the same script with GEN_VARIANT=3.1, or by
 python3 tools/build_v31.py; it writes data/hypergraph_v3.1.json, catalog/hyperedges_v3.1.md, v31.html
 and leaves the version 3.0 files alone.  Without the variable this script reproduces version 3.0.
+
+Version 3.2 (round 6, tools/round6.py, with tools/families.py) is built with GEN_VARIANT=3.2, or by
+python3 tools/build_v32.py; it writes data/hypergraph_v3.2.json, catalog/hyperedges_v3.2.md,
+catalog/round6_audit_and_families.md, v32.html and leaves the files of versions 3.0 and 3.1 alone.
 """
 import json, os, sys, re
 from collections import defaultdict
@@ -21,15 +25,22 @@ import hyperclosure as hc
 net = json.load(open(os.path.join(ROOT, "data", "network_v2.6.json"), encoding="utf-8"))
 plain = json.load(open(os.path.join(ROOT, "data", "plain_readings.json"), encoding="utf-8"))
 VARIANT = os.environ.get("GEN_VARIANT", "3.0")
-assert VARIANT in ("3.0", "3.1"), VARIANT
+assert VARIANT in ("3.0", "3.1", "3.2"), VARIANT
 STATES0 = [n["id"] for n in net["nodes"] if n["type"] == "state"]        # the node sets of v2.6 / v3.0
 PROCS0 = [n["id"] for n in net["nodes"] if n["type"] == "process"]
 WITS0 = [n["id"] for n in net["nodes"] if n["type"] == "witness"]
 N_NODES0, N_EDGES0 = len(net["nodes"]), len(net["edges"])
-R5 = None
-if VARIANT == "3.1":
+R5 = R6 = None
+if VARIANT in ("3.1", "3.2"):
     import round5 as R5
     R5.extend_net(net, plain)
+N_NODES1, N_EDGES1 = len(net["nodes"]), len(net["edges"])
+STATES1 = [n["id"] for n in net["nodes"] if n["type"] == "state"]        # the node sets of v3.1
+PROCS1 = [n["id"] for n in net["nodes"] if n["type"] == "process"]
+WITS1 = [n["id"] for n in net["nodes"] if n["type"] == "witness"]
+if VARIANT == "3.2":
+    import round6 as R6
+    R6.extend_net(net, plain)
 NODE = {n["id"]: n for n in net["nodes"]}
 EDGE = {e["id"]: e for e in net["edges"]}
 short = lambda i: NODE[i].get("s") or {"m-quantum": "QT"}.get(i, NODE[i]["label"])
@@ -56,6 +67,9 @@ if R5:
     SCOPE_TOKENS.update(R5.SCOPE_TOKENS)
 IMPLIED = {"stab-eigenbasis": ["nondeg-H"]}
 INCOMPATIBLE = [("cv", "odd-d"), ("cv", "even-d"), ("odd-d", "even-d"), ("nondeg-H", "deg-H"), ("io", "dio")]
+if R6:
+    SCOPE_TOKENS.update(R6.SCOPE_TOKENS)
+    INCOMPATIBLE = INCOMPATIBLE + [tuple(x) for x in R6.INCOMPATIBLE]
 SC = hc.Scopes(IMPLIED, INCOMPATIBLE)
 
 # ----------------------------------------------------------------------------- plain readings for the round-4 edges
@@ -329,6 +343,11 @@ if R5:
     for _id, _check in R5.add_hyper(hyper, refs_of, crefs).items():
         _h = next(h for h in H if h["id"] == _id)
         _h["check"], _h["round"] = _check, R5.ROUND
+N_HYPER1 = len(H)
+if R6:
+    for _id, _check in R6.add_hyper(hyper, refs_of, crefs).items():
+        _h = next(h for h in H if h["id"] == _id)
+        _h["check"], _h["round"] = _check, R6.ROUND
 
 # ----------------------------------------------------------------------------- records retyped with respect to v2.6 / v2b
 RETYPED = [
@@ -385,6 +404,10 @@ INCL_W = []        # order of witnesses (version 3.1): w below w' when w' fires 
 if R5:
     INCL_P = INCL_P + R5.INCL_P
     INCL_W = list(R5.INCL_W)
+if R6:
+    INCL_S = INCL_S + R6.INCL_S
+    INCL_P = INCL_P + R6.INCL_P
+    INCL_W = INCL_W + R6.INCL_W
 for a in INCL_S + INCL_P + INCL_W:
     e = EDGE[a["id"]]
     assert e["source"] == a["sub"] and e["target"] == a["sup"], a
@@ -549,11 +572,151 @@ if __name__ == "__main__":
 
 
 # ============================================================================= outputs
+FAMJ = INCJ = FSTAT = None
+if R6:
+    import families as fam
+    LAYER_OF = lambda i: NODE[i]["type"]
+    def _fam_arcs(layer, literal=False):
+        out = []
+        for eid, sub, sup, o in R6.FAMILY[layer]["arcs"]:
+            e = EDGE[eid]
+            assert {e["source"], e["target"]} == {sub, sup} and LAYER_OF(sub) == LAYER_OF(sup) == layer, eid
+            out.append({"id": eid, "sub": sub, "sup": sup, "scope": list(o.get("scope", [])), "cond": "" if literal else o.get("cond", ""),
+                        "dom": "" if literal else o.get("dom", ""), "closure": True if literal else o.get("closure", True)})
+        return out
+    OKSEP = ("theorem", "counterexample", "derived")
+    FAMS, FAMJ = {}, {}
+    for layer in ("axiom", "model", "state", "process", "witness", "effect", "task"):
+        ids = [n["id"] for n in net["nodes"] if n["type"] == layer]
+        seps = [{"id": e["id"], "sub": e["source"], "sup": e["target"]} for e in net["edges"]
+                if e["kind"] == "not_implies" and e["status"] in OKSEP and LAYER_OF(e["source"]) == LAYER_OF(e["target"]) == layer]
+        st = fam.order_structure(ids, _fam_arcs(layer), EXCL, seps, SC, R6.FAMILY[layer]["rep"], R6.INTRINSIC)
+        st["seps"] = seps
+        st["not_admitted"] = [[i, why] for i, why in R6.FAMILY[layer]["not_admitted"]]
+        for i, _ in R6.FAMILY[layer]["not_admitted"]:
+            assert i in EDGE, i
+        FAMS[layer] = st
+    assert not any(c["hard"] for st in FAMS.values() for c in st["clashes"]), [c for st in FAMS.values() for c in st["clashes"] if c["hard"]]
+
+    # model x effect incidence
+    MODELS = [n["id"] for n in net["nodes"] if n["type"] == "model"]
+    EFFECTS = [n["id"] for n in net["nodes"] if n["type"] == "effect"]
+    def _rows():
+        I = R6.INCIDENCE
+        has, lacks = [], []
+        for i in I["has"]:
+            e = EDGE[i]; assert e["kind"] == "implies" and LAYER_OF(e["source"]) == "model" and LAYER_OF(e["target"]) == "effect", i
+            has.append({"o": e["source"], "a": e["target"], "by": i})
+        for i in I["lacks"]:
+            e = EDGE[i]; assert e["kind"] == "forbids" and LAYER_OF(e["source"]) == "model" and LAYER_OF(e["target"]) == "effect", i
+            lacks.append({"o": e["source"], "a": e["target"], "by": i})
+        for i in I["lacks_rev"]:
+            e = EDGE[i]; assert e["kind"] == "forbids" and LAYER_OF(e["source"]) == "effect" and LAYER_OF(e["target"]) == "model", i
+            lacks.append({"o": e["target"], "a": e["source"], "by": i})
+        for i, c in I["lacks_cond"].items():
+            e = EDGE[i]; assert e["kind"] == "forbids", i
+            lacks.append({"o": e["source"], "a": e["target"], "by": i, "cond": "cond:" + i})
+        for i in I["iff"]:
+            e = EDGE[i]; assert e["kind"] == "excludes" and e["target"] == "m-classical", i
+            lacks.append({"o": "m-classical", "a": e["source"], "by": i})
+            has += [{"o": m, "a": e["source"], "by": i} for m in R6.GPT_MODELS]
+        has += [{"o": "m-quantum", "a": a, "by": "def"} for a in EFFECTS if a not in I["quantum_has_all_but"]]
+        for i, _ in I["not_used"]:
+            assert i in EDGE, i
+        return has, lacks
+    _has, _lacks = _rows()
+    _dom = R6.DOMAINS
+    _marcs = [{"id": a["id"], "sub": a["sub"], "sup": a["sup"]} for a in _fam_arcs("model")]
+    INC = fam.incidence(MODELS, EFFECTS, _has, _lacks, _marcs, [a for a in _fam_arcs("effect") if a["closure"]], _dom)
+    assert not [c for c in INC["conflicts"] if c["hard"]], [(c["o"], c["a"], c["has"]["by"], c["lacks"]["by"]) for c in INC["conflicts"] if c["hard"]]
+    _raw_arcs = _fam_arcs("effect", literal=True) + [{"id": i, "sub": a, "sup": b, "scope": [], "cond": "", "dom": "", "closure": True} for i, a, b in R6.RAW_EXTRA]
+    INC_RAW = fam.incidence(MODELS, EFFECTS, _has, _lacks, _marcs, _raw_arcs, _dom)
+    RAW_INC_CONFLICTS = [c for c in INC_RAW["conflicts"] if c["hard"]]
+
+    # exploration: which inclusions does the evidence refute, which survive
+    def _cols(kind):
+        """evidence for clusters of one kind from the stored verdicts: {cluster: {column: scope}} for 'has' and 'lacks'."""
+        has_of, lacks_of = {}, {}
+        every_state = {r["id"] for r in DET if r["S"] is None}        # records that hold for every state say nothing about a state cluster
+        for w, row in T_STORED.items():
+            for (s_, p_), cell in row.items():
+                key, col = {"state": (s_, (p_, w)), "process": (p_, (s_, w)), "witness": (w, (s_, p_))}[kind]
+                pos = [d for d in cell["derivs"] if d["mod"] in ("fires", "fires_all") and not (kind == "state" and d["by"][0] in every_state)]
+                neg = [d for d in cell["derivs"] if d["mod"] in ("blind", "hidden")]
+                if pos and not neg:
+                    has_of.setdefault(key, {})[col] = pos[0]["scope"]
+                if neg and not pos:
+                    lacks_of.setdefault(key, {})[col] = neg[0]["scope"]
+        return has_of, lacks_of
+    _okscope = lambda a, b: SC.ok(set(a) | set(b))
+    EXPL = {}
+    _h = {a: {} for a in EFFECTS}; _l = {a: {} for a in EFFECTS}
+    for (o, a), c in INC["cells"].items():
+        if not c["cond"]:
+            (_h if c["v"] == "has" else _l)[a][o] = []
+    EXPL["effect"] = fam.explore(EFFECTS, FAMS["effect"], _h, _l, FAMS["effect"]["seps"], min_support=3)
+    REDERIVED_SEPS = [s_["id"] for s_ in FAMS["effect"]["seps"] if any(o in _l[s_["sup"]] for o in _h[s_["sub"]])]
+    # candidates that hold at the level of theories: the first effect is absent in classical probability, the second is
+    # present in every non-classical theory (the 'iff' rows: A1, A2, PS5, and effects equivalent to one of them)
+    _iff = {EDGE[i]["source"] for i in R6.INCIDENCE["iff"]}
+    _iff |= {n for n in EFFECTS if any(fam.leq(FAMS["effect"], n, x, True) and fam.leq(FAMS["effect"], x, n, True) for x in _iff)}
+    for c_ in EXPL["effect"]["candidates"]:
+        cl = INC["cells"].get(("m-classical", c_["sub"]))
+        c_["theory"] = bool(c_["sup"] in _iff and cl and cl["v"] == "lacks" and not cl["cond"])
+    for kind in ("state", "process", "witness"):
+        ho, lo = _cols(kind)
+        EXPL[kind] = fam.explore([n["id"] for n in net["nodes"] if n["type"] == kind], FAMS[kind], ho, lo, FAMS[kind]["seps"], _okscope, min_support=3)
+    # sub-clusters named by the detection table: a tuple with its own records that fires for some states and not for others
+    REFINE = []
+    for w, row in T_FULL.items():
+        for (s_, p_), cell in row.items():
+            own_ = sorted({(d["mod"], d["by"][0]) for d in cell["derivs"] if not d["via"]})
+            if cell["cls"] not in ("mixed", "not_always") or not any(m == "not_always" for m, _ in own_):
+                continue
+            subs = []
+            sc_t = {t for d in cell["derivs"] if not d["via"] for t in d["scope"]}
+            for x in FAMS["state"]["order"]:
+                if x != s_ and any(SC.ok(set(sc) | sc_t | set(FAMS["state"]["_own"][x])) for _, sc in FAMS["state"]["_incl"].get((x, s_), [])):
+                    c2 = T_FULL[w].get((x, p_))
+                    subs.append([x, c2["cls"] if c2 else "uncharted"])
+            REFINE.append({"s": s_, "p": p_, "w": w, "cls": cell["cls"], "by": [b for _, b in own_], "subs": subs,
+                           "scope": sorted({t for d in cell["derivs"] if not d["via"] for t in d["scope"]})})
+    for layer, st in FAMS.items():
+        j = {k: v for k, v in st.items() if not k.startswith("_")}
+        if layer in EXPL:
+            x = EXPL[layer]
+            fmt = lambda o: o if isinstance(o, str) else "|".join(o)
+            j["explore"] = {"recorded": len(x["recorded"]), "derived": len(x["derived"]), "undetermined": x["undetermined"],
+                            "refuted": [dict(r, by=fmt(r["by"])) for r in x["refuted"]],
+                            "candidates": [dict(c, objects=[fmt(o) for o in c["objects"]]) for c in x["candidates"]]}
+        FAMJ[layer] = j
+    INCJ = {"objects": MODELS, "attributes": EFFECTS,
+            "cells": {o + "|" + a: [c["v"], int(c["stored"]), c["by"], c["cond"]] for (o, a), c in sorted(INC["cells"].items())},
+            "tensions": [[c["o"], c["a"], c["has"]["by"], c["lacks"]["by"]] for c in INC["conflicts"]],
+            "raw_conflicts": [[c["o"], c["a"], c["has"]["by"], c["lacks"]["by"]] for c in RAW_INC_CONFLICTS],
+            "not_used": [[i, why] for i, why in R6.INCIDENCE["not_used"]], "gpt_models": R6.GPT_MODELS, "quantum_domain": R6.QUANTUM_DOMAIN,
+            "short": R6.SHORT_LABEL}
+    _stored = sum(1 for c in INC["cells"].values() if c["stored"])
+    FSTAT = {"arcs": sum(len(st["arcs"]) for st in FAMS.values()), "not_admitted": sum(len(st["not_admitted"]) for st in FAMS.values()),
+             "derived": sum(len(st["derived"]) for st in FAMS.values()), "disjoint_derived": sum(1 for st in FAMS.values() for d in st["disjoint"] if not d["recorded"]),
+             "clashes": sum(len(st["clashes"]) for st in FAMS.values()), "frames": sum(len(st["frames"]) for st in FAMS.values()),
+             "inc_stored": _stored, "inc_derived": len(INC["cells"]) - _stored, "inc_cells": len(MODELS) * len(EFFECTS),
+             "inc_open": len(MODELS) * len(EFFECTS) - len(INC["cells"]), "tensions": len(INC["conflicts"]),
+             "refuted_by_model": sum(1 for r in EXPL["effect"]["refuted"] if r["how"] == "object"), "rederived_seps": len(REDERIVED_SEPS),
+             "raw_conflicts": len(RAW_INC_CONFLICTS), "candidates_effect": len(EXPL["effect"]["candidates"]),
+             "refine": len(REFINE), "refine_resolved": sum(1 for r in REFINE if any(c in ("fires_all", "blind", "hidden") for _, c in r["subs"])),
+             "candidates_effect_theory": sum(1 for c in EXPL["effect"]["candidates"] if c["theory"]),
+             "candidate_list": [[NODE[c["sub"]]["label"], NODE[c["sup"]]["label"]] for c in EXPL["effect"]["candidates"] if not c["theory"]],
+             "per_layer": {k: {"refuted": len(x["refuted"]), "candidates": len(x["candidates"]), "recorded": len(x["recorded"]), "derived": len(x["derived"]), "undetermined": x["undetermined"]} for k, x in EXPL.items()}}
+
 VERSION = "3.0 (2026-11-26)"
 OUT = {"json": "hypergraph_v3.json", "md": "hyperedges_v3.md", "html": "v3.html", "art_dir": "_artifact", "art_html": "nonclassicality_hypergraph.html"}
 if R5:
     VERSION = "3.1 (%s)" % R5.DATE
     OUT = {"json": "hypergraph_v3.1.json", "md": "hyperedges_v3.1.md", "html": "v31.html", "art_dir": os.path.join("_artifact", "v31"), "art_html": "nonclassicality_hypergraph_v31.html"}
+if R6:
+    VERSION = "3.2 (%s)" % R6.DATE
+    OUT = {"json": "hypergraph_v3.2.json", "md": "hyperedges_v3.2.md", "html": "v32.html", "art_dir": os.path.join("_artifact", "v32"), "art_html": "nonclassicality_hypergraph_v32.html"}
 MOD_WORD = {
     "fires": "fires (some state)", "fires_all": "fires on every state", "blind": "blind", "hidden": "hidden (resource present)",
     "not_always": "does not always fire", "can_create": "can create", "cannot_create": "cannot create",
@@ -611,6 +774,12 @@ def build_data():
                            "%d nodes, %d binary edges (PS1-PS%d) and %d hyperedge records added to v3.0; two extensions of the transfer calculus "
                            "(state-independent records, order of witnesses). Previous: 3.0 (2026-11-26): hypergraph form of v2.6 (2026-11-01)" % (
                                len(net["nodes"]) - N_NODES0, len(net["edges"]) - N_EDGES0, len(net["edges"]) - N_EDGES0, len(H) - N_HYPER0))
+    if R6:
+        meta["title"] = "Nonclassicality Network III.2 - audit notions and families inside a layer"
+        meta["version"] = (VERSION + ": round 6 - the sixteen notions of the audit of v3.1 and eight sub-clusters of the state layer as nodes; families inside each layer "
+                           "(order of special cases, model x effect table, exploration): %d nodes, %d binary edges (AU1-AU%d) and %d hyperedge records added to v3.1. "
+                           "Previous: 3.1 (%s): probability structure; 3.0 (2026-11-26): hypergraph form of v2.6 (2026-11-01)" % (
+                               len(net["nodes"]) - N_NODES1, len(net["edges"]) - N_EDGES1, len(net["edges"]) - N_EDGES1, len(H) - N_HYPER1, R5.DATE))
     meta["hypergraph"] = {
         "schema": "hyperedge = {id, sig, tail[], head[], mod, status, scope[], guard, reading, from[], refs[]}; a binary edge is the case |tail| = |head| = 1 and is kept in `edges` with its v2.6 record",
         "signatures": SIG_TITLE,
@@ -644,6 +813,13 @@ def build_data():
         meta["round5"] = {"date": R5.DATE, "nodes": [n["id"] for n in R5.NODES], "edges": [e["id"] for e in R5.EDGES],
                           "hyper": [h["id"] for h in H if h.get("round") == R5.ROUND],
                           "reference_checks": {v[0]: v[1] for v in R5.REFS.values()}, "check_levels": R5.LEVEL_WORD}
+    if R6:
+        meta["hypergraph"]["chain"]["follow_ids"] = meta["hypergraph"]["chain"]["follow_ids"] + R6.CHAIN_FOLLOW_IDS
+        meta["hypergraph"]["intrinsic_scope"] = R6.INTRINSIC
+        meta["round6"] = {"date": R6.DATE, "nodes": [n["id"] for n in R6.NODES], "edges": [e["id"] for e in R6.EDGES],
+                          "hyper": [h["id"] for h in H if h.get("round") == R6.ROUND],
+                          "reference_checks": {v[0]: v[1] for v in R6.REFS.values()}, "check_levels": R6.LEVEL_WORD,
+                          "audit_done": R6.AUDIT_DONE, "still_absent": R6.STILL_ABSENT}
     counts = defaultdict(int)
     for h in H: counts[h["sig"]] += 1
     closure = {
@@ -666,7 +842,7 @@ def build_data():
          "A mixed tuple fires for some states of a cluster and provably not for others; a split tuple has opposite verdicts under incompatible hypotheses. Each names a missing node: Entangled states -> Bell-nonlocal / Bell-local (K20, K11-not); Magic states -> Wigner-negative (present) / bound magic (K9-not, K10-not); Discordant states -> contextual / noncontextual remote preparation (K21, K23; this is SG6); Incoherent operations -> general / dephasing-covariant (HG2, HG2b). The split tuple TTS x Covariant -> NC-LP is resolved by a hypothesis, not a node: nondegenerate against degenerate H (K1, K25; SG1 closed by U1)."],
         ["SG9 · open (automation hook)", "Uncharted tuples after transfer",
          "%d of %d state x process x witness tuples carry no verdict after transfer (v2.6 rule on v2.6 records: %d uncharted%s). The same census exists for the other signatures: state x process -> state has %d charted tuples of %d, state x process -> task %d of %d. Each uncharted tuple is a yes/no question in the sense of the method note; this supersedes the count in SG3." % (
-             C_FULL["uncharted"], N_TUPLES, N_TUPLES0 - V26_SETTLED, (" of %d" % N_TUPLES0) if R5 else "", len(TCL), len(STATES) * len(PROCS) * len(STATES), len(QCL), len(STATES) * len(PROCS) * 10)],
+             C_FULL["uncharted"], N_TUPLES, N_TUPLES0 - V26_SETTLED, (" of %d" % N_TUPLES0) if R5 else "", len(TCL), len(STATES) * len(PROCS) * len(STATES), len(QCL), len(STATES) * len(PROCS) * len(incl_t))],
     ]
     if R5:
         closure["v26_tuples"] = N_TUPLES0
@@ -681,11 +857,40 @@ def build_data():
                         if a == "uncharted": newly += 1
                         else: changed.append((w, k, a, b))
         closure["v30_compare"] = {"tuples": N_TUPLES0, "changed": changed, "newly_charted": newly}
-        gaps += R5.gaps({"nodes": len(net["nodes"]) - N_NODES0, "edges": len(net["edges"]) - N_EDGES0, "hyper": len(H) - N_HYPER0,
-                         "charted": C_FULL["charted"], "tuples": N_TUPLES, "stored": C_STORED["charted"],
-                         "v30_tuples": N_TUPLES0, "v30_newly_charted": newly})
-    return {"meta": meta, "nodes": net["nodes"], "edges": net["edges"], "hyper": H, "witnesses": wit,
+        ctx5 = {"nodes": N_NODES1 - N_NODES0, "edges": N_EDGES1 - N_EDGES0, "hyper": N_HYPER1 - N_HYPER0,
+                "charted": C_FULL["charted"], "tuples": N_TUPLES, "stored": C_STORED["charted"],
+                "v30_tuples": N_TUPLES0, "v30_newly_charted": newly}
+        if R6:                                   # the cards of round 5 keep the numbers of version 3.1
+            c31 = json.load(open(os.path.join(ROOT, "data", "hypergraph_v3.1.json"), encoding="utf-8"))["closure"]
+            ctx5.update({"charted": c31["full"]["charted"], "tuples": c31["tuples"], "stored": c31["stored"]["charted"],
+                         "v30_newly_charted": c31["v30_compare"]["newly_charted"]})
+        gaps += R5.gaps(ctx5)
+    data = {"meta": meta, "nodes": net["nodes"], "edges": net["edges"], "hyper": H, "witnesses": wit,
             "plain": plain, "retyped": RETYPED, "closure": closure, "cells": cells, "gaps": gaps}
+    if R6:
+        old = json.load(open(os.path.join(ROOT, "data", "hypergraph_v3.1.json"), encoding="utf-8"))["cells"]
+        changed, newly = [], 0
+        for w in WITS1:
+            for s_ in STATES1:
+                for p_ in PROCS1:
+                    k = s_ + "|" + p_
+                    a, b = old[w].get(k, ["uncharted"])[0], cells[w].get(k, ["uncharted"])[0]
+                    if a != b:
+                        if a == "uncharted": newly += 1
+                        else: changed.append((w, k, a, b))
+        n31 = len(STATES1) * len(PROCS1) * len(WITS1)
+        closure["v31_compare"] = {"tuples": n31, "changed": changed, "newly_charted": newly}
+        closure["task_splits"] = [{"a": k[0], "b": k[1], "c": k[2], "by": sorted(d["by"][0] for d in v if d["stored"])}
+                                  for k, v in sorted(QCL.items()) if len({d["mod"] for d in v}) > 1]
+        data["gaps"] = R6.fix_gaps(gaps) + R6.gaps({"nodes": len(net["nodes"]) - N_NODES1, "edges": len(net["edges"]) - N_EDGES1, "hyper": len(H) - N_HYPER1,
+                                                    "fam": FSTAT, "charted": C_FULL["charted"], "tuples": N_TUPLES, "stored": C_STORED["charted"],
+                                                    "v31_tuples": n31, "v31_newly_charted": newly, "v31_changed": len(changed), "refine": REFINE,
+                                                    "label": lambda i: NODE[i]["label"]})
+        data["families"] = FAMJ
+        data["incidence"] = INCJ
+        data["refine"] = REFINE
+        data["family_stats"] = FSTAT
+    return data
 
 
 def dump_lines(data):
@@ -707,7 +912,14 @@ def md_catalog(data):
     cs = lambda t: str(t).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("|", "\\|")   # safe inside a markdown table cell
     L = []
     c = data["closure"]
-    if R5:
+    if R6:
+        L.append("# Nonclassicality Network III.2: hyperedge catalog (v3.2, %s)\n" % R6.DATE)
+        L.append("Generated by `tools/build_v3.py` with `GEN_VARIANT=3.2` from `data/network_v2.6.json`, `tools/round5.py` and `tools/round6.py`; do not edit by hand. Definitions, transfer rules and proofs: `catalog/hypergraph_v3_method.md`; round 5: `catalog/round5_probability_structure.md`; round 6 and the families: `catalog/round6_audit_and_families.md`.\n")
+        L.append("## 1. Counts\n")
+        L.append("- Nodes: %d (%d of v2.6, %d of round 5, %d of round 6). Binary edges: %d (%d of v2.6, %d of round 5, %d of round 6). Hyperedge records: %d (%d of v3.0, %d of round 5, %d of round 6: %s)." % (
+            len(net["nodes"]), N_NODES0, N_NODES1 - N_NODES0, len(net["nodes"]) - N_NODES1, len(net["edges"]), N_EDGES0, N_EDGES1 - N_EDGES0, len(net["edges"]) - N_EDGES1,
+            len(H), N_HYPER0, N_HYPER1 - N_HYPER0, len(H) - N_HYPER1, ", ".join(h["id"] for h in H if h.get("round") == R6.ROUND)))
+    elif R5:
         L.append("# Nonclassicality Network III.1: hyperedge catalog (v3.1, %s)\n" % R5.DATE)
         L.append("Generated by `tools/build_v3.py` with `GEN_VARIANT=3.1` from `data/network_v2.6.json` and `tools/round5.py`; do not edit by hand. Definitions, transfer rules and proofs: `catalog/hypergraph_v3_method.md`; round 5: `catalog/round5_probability_structure.md`.\n")
         L.append("## 1. Counts\n")
@@ -798,7 +1010,10 @@ def emit():
     open(os.path.join(ROOT, "data", OUT["json"]), "w", encoding="utf-8").write(txt)
     open(os.path.join(ROOT, "catalog", OUT["md"]), "w", encoding="utf-8").write(md_catalog(data))
     print("wrote data/%s (%d bytes), catalog/%s" % (OUT["json"], len(txt.encode("utf-8")), OUT["md"]))
-    if R5:
+    if R6:
+        open(os.path.join(ROOT, "catalog", "round6_audit_and_families.md"), "w", encoding="utf-8").write(R6.md_note(data))
+        print("wrote catalog/round6_audit_and_families.md")
+    elif R5:
         open(os.path.join(ROOT, "catalog", "round5_probability_structure.md"), "w", encoding="utf-8").write(R5.md_note(data))
         print("wrote catalog/round5_probability_structure.md")
     tpl_path = os.path.join(HERE, "v3_template.html")
@@ -806,6 +1021,8 @@ def emit():
         tpl = open(tpl_path, encoding="utf-8").read()
         if R5:
             tpl = R5.patch_template(tpl)
+        if R6:
+            tpl = R6.patch_template(tpl)
         assert tpl.count("<!--__DATA__-->") == 1 and tpl.count("<!--__HEAD__-->") == 1
         inline = '<script id="netdata" type="application/json">' + txt.replace("</", "<\\/") + "</script>"
         head = ('<!doctype html>\n<html lang="en">\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n'
